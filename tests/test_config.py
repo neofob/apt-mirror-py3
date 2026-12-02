@@ -275,6 +275,9 @@ def test_detect_defaultarch_maps_ppc64le_to_ppc64el(am, monkeypatch) -> None:
     """Hardware ``ppc64le`` (64-bit little-endian PowerPC) resolves to the
     Debian architecture ``ppc64el`` — ``powerpc64le`` is only the GNU
     compiler triplet, not a Debian architecture name."""
+    # Clear cache to ensure fresh detection
+    am.config._cached_defaultarch = None
+    
     monkeypatch.setattr(platform, "machine", lambda: "ppc64le")
 
     def _no_dpkg(*args: object, **kwargs: object) -> object:
@@ -282,6 +285,27 @@ def test_detect_defaultarch_maps_ppc64le_to_ppc64el(am, monkeypatch) -> None:
 
     monkeypatch.setattr(subprocess, "run", _no_dpkg)
     assert am.detect_defaultarch() == "ppc64el"
+
+
+def test_detect_defaultarch_is_cached(am) -> None:
+    """detect_defaultarch() should return cached result on subsequent calls."""
+    # Clear cache first
+    am.config._cached_defaultarch = None
+    
+    # Verify the cache variable exists and starts as None
+    assert am.config._cached_defaultarch is None
+    
+    # First call - should populate the cache
+    arch1 = am.detect_defaultarch()
+    assert am.config._cached_defaultarch is not None
+    assert am.config._cached_defaultarch == arch1
+    
+    # Second call - should return cached value without re-running detection
+    arch2 = am.detect_defaultarch()
+    assert arch1 == arch2
+    
+    # Cache should still hold the value
+    assert am.config._cached_defaultarch == arch1
 
 
 def test_repo_mirror_list_parses(am) -> None:

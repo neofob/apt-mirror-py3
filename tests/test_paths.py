@@ -163,6 +163,21 @@ class TestParseRate:
         assert value in message
 
 
+class TestSanitiseUriPrecompiled:
+    """Tests for pre-compiled regex patterns in uri.py."""
+
+    def test_patterns_precompiled(self, am) -> None:
+        import re
+
+        # Module-level patterns should be pre-compiled
+        from apt_mirror import uri
+        assert isinstance(uri._RDS_DOT, re.Pattern)
+        assert isinstance(uri._RDS_SLASH, re.Pattern)
+        assert isinstance(uri._RDS_DOTDOT, re.Pattern)
+        assert isinstance(uri._RDS_PATTERNS, tuple)
+        assert all(isinstance(p, re.Pattern) for p in uri._RDS_PATTERNS)
+
+
 class TestSwapHonoursVariables:
     """The parse_config clean/skip-clean path must use the real sanitise_uri.
 

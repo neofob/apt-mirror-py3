@@ -22,6 +22,7 @@ from the original Perl ``find_metadata_in_release`` plus the spec §5.6 /
 """
 
 import logging
+import re
 
 import pytest
 
@@ -692,3 +693,30 @@ class TestKnownBasePathsMultiArch:
             "stable/Contents-amd64",
             "stable/Contents-all",
         ]
+
+
+class TestIndexPatternsCached:
+    """Tests for cached _index_patterns and _alternation."""
+
+    def test_index_patterns_cached(self, am) -> None:
+        """_index_patterns should return cached results for the same spec."""
+        spec = binary_spec(am, components=["main", "contrib"])
+        patterns1 = am._index_patterns(spec.type, spec.arch, tuple(spec.components) if spec.components is not None else None)
+        patterns2 = am._index_patterns(spec.type, spec.arch, tuple(spec.components) if spec.components is not None else None)
+        # Should return the same list object (cached)
+        assert patterns1 is patterns2
+        
+    def test_alternation_cached(self, am) -> None:
+        """_alternation should return cached results for the same input."""
+        names = ("main", "contrib")
+        result1 = am._alternation(names)
+        result2 = am._alternation(names)
+        assert result1 == result2
+        # Should be the same string (cached)
+        assert result1 is result2
+        
+    def test_module_level_patterns_precompiled(self, am) -> None:
+        """Module-level patterns should be pre-compiled."""
+        assert isinstance(am._ANY_HASH_HEADER_RE, re.Pattern)
+        assert isinstance(am._HASH_LINE_RE, re.Pattern)
+        assert isinstance(am._COMPRESSED_SUFFIX_RE, re.Pattern)

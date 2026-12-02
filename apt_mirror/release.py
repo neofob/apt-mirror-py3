@@ -1,5 +1,6 @@
 """Release metadata parsing and index-URL generation (spec §5.6)."""
 
+import functools
 import logging
 import posixpath
 import re
@@ -177,12 +178,18 @@ def dist_base(spec: Repo) -> str:
     return remove_double_slashes(f"{spec.uri}/dists/{spec.distribution}/")
 
 
-def _alternation(names: list[str]) -> str:
+@functools.cache
+def _alternation(names: tuple[str, ...]) -> str:
     """A non-capturing ``(?:name1|name2)`` regex alternation over ``names``."""
     return "(?:" + "|".join(re.escape(name) for name in names) + ")"
 
 
-def _index_patterns(spec: Repo) -> list[re.Pattern[str]]:
+@functools.cache
+def _index_patterns(
+    spec_type: str,
+    spec_arch: str,
+    spec_components: tuple[str, ...] | list[str] | None,
+) -> tuple[re.Pattern[str], ...]:
     """Whole-filename patterns selecting spec's index files (spec §5.6.2).
 
     Built from the original's pattern sets, anchored and whole-string
@@ -200,20 +207,32 @@ def _index_patterns(spec: Repo) -> list[re.Pattern[str]]:
     are not served by real mirrors and must never be queued (the Perl
     original anchors ``${compressed_extension_regex}$``).
     """
+    # Convert to tuple for caching
+    comps_tuple = tuple(spec_components) if spec_components is not None else None
+    return _index_patterns_cached(spec_type, spec_arch, comps_tuple)
+
+
+@functools.cache
+def _index_patterns_cached(
+    spec_type: str,
+    spec_arch: str,
+    spec_components: tuple[str, ...] | None,
+) -> tuple[re.Pattern[str], ...]:
+    """Cached implementation of _index_patterns."""
     ext = r"(?:" + _RELEASE_EXT_RE + ")?"
-    if spec.components is None:
-        names = ("Sources" + ext,) if spec.type == "deb-src" else ("Packages" + ext,)
-        return [re.compile(name) for name in names]
-    if spec.type == "deb-src":
-        comp = _alternation(spec.components)
+    if spec_components is None:
+        names = ("Sources" + ext,) if spec_type == "deb-src" else ("Packages" + ext,)
+        return tuple(re.compile(name) for name in names)
+    if spec_type == "deb-src":
+        comp = _alternation(spec_components)
         patterns: tuple[str, ...] = (
             f"{comp}/source/Sources{ext}",
             f"{comp}/source/Release",
             f"{comp}/Contents-source{ext}",
         )
     else:
-        arch = _alternation([part for part in spec.arch.split(",") if part] + ["all"])
-        comp = _alternation(spec.components)
+        arch = _alternation(tuple(part for part in spec_arch.split(",") if part) + ("all",))
+        comp = _alternation(spec_components)
         patterns = (
             f"Contents-{arch}{ext}",
             f"{comp}/Contents-{arch}{ext}",
@@ -225,7 +244,7 @@ def _index_patterns(spec: Repo) -> list[re.Pattern[str]]:
             f"{comp}/dep11/icons-.*{_RELEASE_EXT_RE}",
             f"{comp}/i18n/Translation-.*{ext}",
         )
-    return [re.compile(pattern) for pattern in patterns]
+    return tuple(re.compile(pattern) for pattern in patterns)
 
 
 def _resolve_index(
@@ -250,8 +269,10 @@ def _resolve_index(
     """
     if _has_compression_suffix(filename):
         return filename, entries[filename]
-    for extension in KNOWN_EXTENSIONS:
-        if extension == "":
+    # Use local variables to avoid global lookups
+    known_ext = KNOWN_EXTENSIONS
+    for extension in known_ext:
+        if not extension:  # Skip empty string (uncompressed)
             continue
         sibling = filename + extension
         if sibling in entries:
@@ -266,7 +287,9 @@ def _strongest_advertised(entries: list[HashEntry]) -> HashEntry | None:
     """
     by_name: dict[str, HashEntry] = {}
     for entry in entries:
-        by_name.setdefault(entry.hashname, entry)
+        # Only keep the first (which is the strongest since we iterate in file order)
+        if entry.hashname not in by_name:
+            by_name[entry.hashname] = entry
     for name in HASH_STRENGTH:
         candidate = by_name.get(name)
         if candidate is not None:
@@ -295,19 +318,22 @@ def index_urls_for(spec: Repo, info: ReleaseInfo) -> list[IndexUrl]:
     by-hash lookups of uncompressed files with 404, so the by-hash spelling
     is only built for compressed entries.
     """
-    patterns = _index_patterns(spec)
+    patterns = _index_patterns(spec.type, spec.arch, tuple(spec.components) if spec.components is not None else None)
     urls: list[IndexUrl] = []
     seen: set[tuple[str, str | None]] = set()
-    for filename in info.entries:
-        if not any(pattern.fullmatch(filename) for pattern in patterns):
+    info_entries = info.entries
+    by_hash = info.by_hash
+    has_compression_suffix = _has_compression_suffix
+    for filename in info_entries:
+        # Pattern matching - use local variable for patterns
+        for pattern in patterns:
+            if pattern.fullmatch(filename):
+                break
+        else:
             continue
-        fetch_filename, fetch_entries = _resolve_index(filename, info.entries)
+        fetch_filename, fetch_entries = _resolve_index(filename, info_entries)
         strongest = _strongest_advertised(fetch_entries)
-        if (
-            info.by_hash
-            and strongest is not None
-            and _has_compression_suffix(fetch_filename)
-        ):
+        if by_hash and strongest is not None and has_compression_suffix(fetch_filename):
             url = IndexUrl(
                 filename=fetch_filename,
                 size=strongest.size,
@@ -315,7 +341,7 @@ def index_urls_for(spec: Repo, info: ReleaseInfo) -> list[IndexUrl]:
                 by_hashsum=strongest.hashsum,
             )
         else:
-            if info.by_hash and strongest is None:
+            if by_hash and strongest is None:
                 logger.warning(
                     "apt-mirror: no supported hash (SHA512/SHA256/SHA1/MD5Sum)"
                     " for %s; falling back to its canonical location",

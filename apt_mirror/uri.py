@@ -9,6 +9,10 @@ _RDS_SLASH = re.compile(r"(?<!:)//")  # ``//`` -> ``/`` (never across ``://``)
 _RDS_DOTDOT = re.compile(r"(?<!:/)/[^/]+/\.\./")  # ``/seg/../`` -> ``/``
 _RDS_PATTERNS = (_RDS_DOT, _RDS_SLASH, _RDS_DOTDOT)
 
+# Pre-compiled patterns for sanitise_uri
+_SCHEME_RE = re.compile(r"^[A-Za-z0-9_]+://")
+_USERINFO_RE = re.compile(r"^[^@]*@")
+
 
 def sanitise_uri(url: str, tilde: bool = False, plus: bool = False) -> str:
     """Turn a URL into a mirror-tree directory key.
@@ -19,9 +23,21 @@ def sanitise_uri(url: str, tilde: bool = False, plus: bool = False) -> str:
     removes a single trailing ``/``.  Ports the original Perl ``sanitise_uri``
     with identical observable behaviour (spec §5.4).
     """
-    uri = re.sub(r"^[A-Za-z0-9_]+://", "", url)
-    if "@" in uri.split("/", 1)[0]:
-        uri = re.sub(r"^[^@]*@", "", uri, count=1)
+    # Remove scheme:// prefix - use pre-compiled regex
+    uri = _SCHEME_RE.sub("", url)
+    # Remove userinfo@ from host part - split once to get host segment
+    host_end = uri.find("/")
+    if host_end == -1:
+        host_segment = uri
+        path_segment = ""
+    else:
+        host_segment = uri[:host_end]
+        path_segment = uri[host_end:]
+    
+    if "@" in host_segment:
+        # Strip userinfo@ from host
+        uri = _USERINFO_RE.sub("", host_segment) + path_segment
+    
     if tilde:
         uri = uri.replace("~", "%7E")
     if plus:

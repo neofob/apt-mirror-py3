@@ -44,9 +44,14 @@ from apt_mirror.index import (
     parse_index,
 )
 from apt_mirror.release import (
+    _ANY_HASH_HEADER_RE,
+    _COMPRESSED_SUFFIX_RE,
+    _HASH_LINE_RE,
     HashEntry,
     IndexUrl,
     ReleaseInfo,
+    _alternation,
+    _index_patterns,
     _known_base_paths,
     dist_base,
     index_urls_for,
@@ -60,6 +65,9 @@ from apt_mirror.util import copy_file, format_bytes, locked, round_number
 __all__ = [
     "DEFAULT_CONFIG",
     "MAX_EXPANSION_PASSES",
+    "_ANY_HASH_HEADER_RE",
+    "_COMPRESSED_SUFFIX_RE",
+    "_HASH_LINE_RE",
     "AptMirror",
     "AptMirrorError",
     "ArchiveBookkeeping",
@@ -75,6 +83,8 @@ __all__ = [
     "Repo",
     "StageResult",
     "Unneeded",
+    "_alternation",
+    "_index_patterns",
     "_known_base_paths",
     "collect_unneeded",
     "copy_file",

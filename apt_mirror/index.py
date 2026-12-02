@@ -72,18 +72,21 @@ def iter_index_blocks(path: Path) -> Iterator[dict[str, str]]:
     ``remove_spaces``.  A colon inside a value (``Homepage: http://x/``)
     does not start a new field: only a column-0 ``Name:`` does.
     """
+    text = _read_index(path)
     block: dict[str, str] = {}
     current: str | None = None
-    for raw_line in _read_index(path).split("\n"):
-        line = raw_line.rstrip("\r")
-        stripped = line.strip()
+    field_re = _INDEX_FIELD_RE
+
+    # Use splitlines() which handles \r\n, \n, \r automatically
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
         if not stripped:
             if block:
                 yield block
                 block = {}
                 current = None
             continue
-        match = _INDEX_FIELD_RE.match(line)
+        match = field_re.match(raw_line)
         if match is not None:
             current = match["name"]
             # A repeated column-0 field overwrites whatever came before it:

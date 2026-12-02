@@ -26,6 +26,39 @@ _MACHINE_TO_ARCH: dict[str, str] = {
     "s390x": "s390x",
 }
 
+# Cache for detect_defaultarch() result - module level to persist across calls
+_cached_defaultarch: str | None = None
+
+
+def detect_defaultarch() -> str:
+    """Return the default Debian architecture for bare ``deb`` lines.
+
+    Detection chain: ``dpkg --print-architecture`` first, then a mapping
+    of ``platform.machine()``, and finally the hardcoded "amd64" fallback.
+    Result is cached after first call.
+    """
+    global _cached_defaultarch
+    if _cached_defaultarch is not None:
+        return _cached_defaultarch
+
+    try:
+        result = subprocess.run(
+            ("dpkg", "--print-architecture"),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        arch = result.stdout.strip()
+        if arch:
+            _cached_defaultarch = arch
+            return arch
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    arch = _MACHINE_TO_ARCH.get(platform.machine().lower(), "amd64")
+    _cached_defaultarch = arch
+    return arch
+
+
 #: Every config variable of spec §5.1 except `defaultarch`, which is
 #: resolved separately by detect_defaultarch() (a config `set` line may
 #: still override it).
@@ -88,27 +121,6 @@ class ParsedConfig:
     sources: list[Repo]
     clean: set[str]
     skipclean: set[str]
-
-
-def detect_defaultarch() -> str:
-    """Return the default Debian architecture for bare ``deb`` lines.
-
-    Detection chain: ``dpkg --print-architecture`` first, then a mapping
-    of ``platform.machine()``, and finally the hardcoded "amd64" fallback.
-    """
-    try:
-        result = subprocess.run(
-            ("dpkg", "--print-architecture"),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        arch = result.stdout.strip()
-        if arch:
-            return arch
-    except (OSError, subprocess.CalledProcessError):
-        pass
-    return _MACHINE_TO_ARCH.get(platform.machine().lower(), "amd64")
 
 
 def _expand_once(value: str, variables: dict[str, str], where: str) -> str:
